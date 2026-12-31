@@ -86,6 +86,9 @@ export class Game {
   private paused = false;
   /** The game shelf, math bonus or a screen break is covering the farm. */
   private covered = false;
+  /** Seconds until the next question, and walking speed from the Quick feet upgrade. */
+  private learnIn = 90;
+  private quick = 1;
   private installHintLife = 0;
   private installHintShown = false;
   private rotateHint = 6;
@@ -137,6 +140,31 @@ export class Game {
         this.sfx.hush(false);
       },
       reward: () => this.farmParty(),
+      upgraded: () => this.applyUpgrades(),
+      upgrades: [
+        { id: 'feet', name: 'Quick feet', line: 'Everyone on the farm walks faster' },
+        { id: 'hens', name: 'Happy hens', line: 'Earn an extra egg for every question' },
+      ],
+    });
+    this.applyUpgrades();
+  }
+
+  private applyUpgrades(): void {
+    this.quick = 1 + 0.07 * (window.Arcade?.level('feet') ?? 0);
+  }
+
+  /** Every few minutes, when nobody is mid-drag or in the show, one question for eggs. */
+  private learnStop(dt: number): void {
+    if (!window.Arcade || (this.learnIn -= dt) > 0) return;
+    if (this.show.active || this.albumOpen || this.input.pointers.size) return;
+    this.learnIn = 180;
+    window.Arcade.moment('The hens have a question', (won) => {
+      if (!won) return;
+      const eggs = won + (window.Arcade?.level('hens') ?? 0);
+      this.eggCount += eggs;
+      this.say(`+${eggs} ${eggs === 1 ? 'egg' : 'eggs'}!`);
+      this.sfx.ding();
+      this.effects.spawn('sparkle', this.player.x, this.player.y - 40, 16, { color: '#ffd54f' });
     });
   }
 
@@ -550,6 +578,7 @@ export class Game {
 
   private update(dt: number): void {
     this.time += dt;
+    this.learnStop(dt);
     const dl = daylight(this.time);
     this.handleInput(dt);
 
@@ -748,12 +777,12 @@ export class Game {
     const tilt = this.platform.tilt;
     if (stick && (Math.abs(stick.dx) > 0.05 || Math.abs(stick.dy) > 0.05)) {
       p.target = null;
-      p.vx = stick.dx * p.def.speed;
-      p.vy = stick.dy * p.def.speed * 0.7;
+      p.vx = stick.dx * p.def.speed * this.quick;
+      p.vy = stick.dy * p.def.speed * this.quick * 0.7;
     } else if (tilt.enabled && (tilt.x !== 0 || tilt.y !== 0) && (!this.show.active || this.show.playerMayMove)) {
       p.target = null;
-      p.vx = tilt.x * p.def.speed;
-      p.vy = tilt.y * p.def.speed * 0.7;
+      p.vx = tilt.x * p.def.speed * this.quick;
+      p.vy = tilt.y * p.def.speed * this.quick * 0.7;
     } else if (!p.target) {
       p.vx = 0;
       p.vy = 0;
