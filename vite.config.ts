@@ -17,7 +17,7 @@ export default defineConfig({
         short_name: 'Farm Friends',
         description: 'A farm game for kids: become any cow, horse, dog or tractor and win ribbons at the cow show.',
         start_url: '.',
-        scope: '.',
+        scope: '/', // so links to the other games stay inside the installed app
         display: 'standalone',
         orientation: 'landscape',
         background_color: '#87ceeb',

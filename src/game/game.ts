@@ -84,6 +84,8 @@ export class Game {
   private showHint = 0;
   private platform = new Platform();
   private paused = false;
+  /** The game shelf, math bonus or a screen break is covering the farm. */
+  private covered = false;
   private installHintLife = 0;
   private installHintShown = false;
   private rotateHint = 6;
@@ -117,6 +119,37 @@ export class Game {
     window.addEventListener('resize', () => this.resize());
     this.resize();
     this.populate();
+    window.Arcade?.init({
+      id: 'farm',
+      bonus: '5 golden eggs and a farm party',
+      muted: () => this.sfx.muted,
+      safe: () => !this.show.active && !this.albumOpen,
+      pause: () => {
+        this.covered = true;
+        this.input.pointers.clear();
+        this.sfx.setEngine(false, 0);
+        this.sfx.hush(true);
+        return true;
+      },
+      resume: () => {
+        this.covered = false;
+        this.last = performance.now();
+        this.sfx.hush(false);
+      },
+      reward: () => this.farmParty(),
+    });
+  }
+
+  /** The math and screen break bonus: eggs, and every animal nearby celebrates. */
+  private farmParty(): void {
+    this.eggCount += 5;
+    this.say('+5 golden eggs!');
+    for (const e of this.entities) {
+      if (Math.abs(e.x - this.player.x) > 420) continue;
+      this.effects.spawn('heart', e.x, e.y - e.def.hit.h * e.scale, 3);
+      e.triggerAction();
+    }
+    this.effects.spawn('sparkle', this.player.x, this.player.y - 40, 26, { color: '#ffd54f' });
   }
 
   private resize(): void {
@@ -159,7 +192,7 @@ export class Game {
     if (this.running) return;
     this.running = true;
     const loop = (now: number) => {
-      if (!this.paused) {
+      if (!this.paused && !this.covered) {
         const dt = Math.min(0.05, (now - this.last) / 1000);
         this.last = now;
         this.update(dt);
@@ -193,6 +226,7 @@ export class Game {
       album: { x: vw - 34 - R, y: 34 + T },
       sound: { x: vw - 90 - R, y: 34 + T },
       show: { x: vw - 146 - R, y: 34 + T },
+      games: { x: vw - 202 - R, y: 34 + T },
       photo: { x: 34 + L, y: bottomRow },
       tilt: { x: 90 + L, y: bottomRow },
       radio: { x: 146 + L, y: bottomRow },
@@ -355,7 +389,7 @@ export class Game {
     const lay = this.layout();
     const s = this.scale;
     const px = (p: { x: number; y: number }) => ({ x: p.x * s, y: p.y * s });
-    return { action: px(lay.action), album: px(lay.album), sound: px(lay.sound), show: px(lay.show), photo: px(lay.photo), tilt: px(lay.tilt), radio: px(lay.radio) };
+    return { action: px(lay.action), album: px(lay.album), sound: px(lay.sound), show: px(lay.show), games: px(lay.games), photo: px(lay.photo), tilt: px(lay.tilt), radio: px(lay.radio) };
   }
 
   /** Screen position (CSS px) of a character, for the smoke test. */
@@ -647,6 +681,9 @@ export class Game {
     } else if (Math.hypot(ptr.x - showC.x, ptr.y - showC.y) < BTN_R + 6) {
       ptr.claimed = 'show';
       this.goToShow();
+    } else if (Math.hypot(ptr.x - lay.games.x, ptr.y - lay.games.y) < BTN_R + 6) {
+      ptr.claimed = 'games';
+      window.Arcade?.games();
     } else if (Math.hypot(ptr.x - lay.photo.x, ptr.y - lay.photo.y) < BTN_R + 6) {
       ptr.claimed = 'photo';
       void this.takePhoto();
@@ -1003,6 +1040,13 @@ export class Game {
     if (myRibbons.length) {
       myRibbons.slice(-4).forEach((rb, i) => drawRosette(ctx, bx + 66 + i * 14, by + 48, 5, RIBBON_COLORS[rb]));
     }
+    // All games: a little grid of tiles.
+    const gb = lay.games;
+    this.drawRoundButton(gb.x, gb.y, BTN_R, '#fff176');
+    ['#e2603f', '#2f7fc1', '#2b9d68', '#7e57c2'].forEach((col, i) => {
+      ctx.fillStyle = col;
+      ctx.fill(roundRectPath(gb.x - 11 + (i % 2) * 12, gb.y - 11 + Math.floor(i / 2) * 12, 10, 10, 3));
+    });
     const ab = lay.album;
     this.drawRoundButton(ab.x, ab.y, BTN_R, '#ffb74d');
     ctx.fillStyle = '#5d4037';

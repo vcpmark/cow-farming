@@ -139,3 +139,11 @@ scripts/icons.mjs           renders public/icons and public/splash with Playwrig
 .github/workflows/deploy.yml  builds and publishes to GitHub Pages
 tests/                      vitest unit tests
 ```
+
+## Shared game shelf (`public/arcade.js`)
+
+`public/arcade.js` links this game to the others and adds the math bonus, the skill tracker and screen breaks. The same file is in every game's repo: change one, then copy it to the rest. Progress is saved on the device only.
+
+- **Math bonus:** five second grade questions for an in-game reward. One easy win, three on the focus skill (subtraction to start), then another win or a different skill. New steps are shown with pictures first, and a miss brings up the picture instead of the answer.
+- **Skill tracker:** a step is known after 4 right in a row, or 5 of the last 6, on the first try. See it under All games, For grown-ups.
+- **Screen breaks:** after 20 minutes of play, a one minute break at the next natural stop. Timing can be changed under For grown-ups.
