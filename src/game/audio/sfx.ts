@@ -193,6 +193,12 @@ export class Sfx {
     }
   }
 
+  /** Go quiet while another screen covers the farm, without changing the player's sound setting. */
+  hush(on: boolean): void {
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on || this.muted ? 0 : 1, this.ctx.currentTime, 0.05);
+    if (on) window.speechSynthesis?.cancel();
+  }
+
   setMuted(m: boolean): void {
     this.muted = m;
     try {
