@@ -69,6 +69,7 @@ export class Game {
   private last = performance.now();
   private eggs: Egg[] = [];
   private eggCount = 0;
+  private pies = 0;
   private card: Card | null = null;
   private albumOpen = false;
   private albumScroll = 0;
@@ -119,6 +120,7 @@ export class Game {
       award: (id, rb) => this.awardRibbon(id, rb),
     });
     this.loadRibbons();
+    this.loadBasket();
     window.addEventListener('resize', () => this.resize());
     this.resize();
     this.populate();
@@ -158,19 +160,52 @@ export class Game {
     if (!window.Arcade || (this.learnIn -= dt) > 0) return;
     if (this.show.active || this.albumOpen || this.input.pointers.size) return;
     this.learnIn = 180;
-    window.Arcade.moment('The hens have a question', (won) => {
+    // The baker buys eggs: the sum is the player's own basket.
+    const have = this.eggCount;
+    const asks = have >= 3 && have < 100 ? Array.from({ length: 8 }, () => 1 + Math.floor(Math.random() * Math.min(have - 1, 40))).map((b) => ({ a: have, b, ask: `You have ${have} eggs. The baker needs ${b} for a pie. How many eggs will you have left?` })) : [];
+    window.Arcade.moment(asks.length ? 'The baker has an order' : 'The hens have a question', (won, order) => {
       if (!won) return;
+      if (order) {
+        this.eggCount -= order.b;
+        this.pies++;
+        this.saveBasket();
+        this.say(`Order filled! ${this.eggCount} ${this.eggCount === 1 ? 'egg' : 'eggs'} left, and you got a pie`);
+        this.sfx.ding();
+        this.effects.spawn('heart', this.player.x, this.player.y - 40, 8);
+        return;
+      }
       const eggs = won + (window.Arcade?.level('hens') ?? 0);
       this.eggCount += eggs;
+      this.saveBasket();
       this.say(`+${eggs} ${eggs === 1 ? 'egg' : 'eggs'}!`);
       this.sfx.ding();
       this.effects.spawn('sparkle', this.player.x, this.player.y - 40, 16, { color: '#ffd54f' });
-    });
+    }, asks);
+  }
+
+  /** Eggs and pies are kept between visits. */
+  private saveBasket(): void {
+    try {
+      localStorage.setItem('farm-basket', JSON.stringify([this.eggCount, this.pies]));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private loadBasket(): void {
+    try {
+      const v = JSON.parse(localStorage.getItem('farm-basket') ?? '[]') as unknown[];
+      this.eggCount = Math.max(0, Math.floor(Number(v[0]) || 0));
+      this.pies = Math.max(0, Math.floor(Number(v[1]) || 0));
+    } catch {
+      /* ignore */
+    }
   }
 
   /** The math and screen break bonus: eggs, and every animal nearby celebrates. */
   private farmParty(): void {
     this.eggCount += 5;
+    this.saveBasket();
     this.say('+5 golden eggs!');
     for (const e of this.entities) {
       if (Math.abs(e.x - this.player.x) > 420) continue;
@@ -658,6 +693,7 @@ export class Game {
       });
       if (this.eggs.length < before) {
         this.eggCount += before - this.eggs.length;
+        this.saveBasket();
         this.sfx.ding();
       }
     }
@@ -1060,6 +1096,30 @@ export class Game {
       ctx.fillStyle = '#263238';
       ctx.font = 'bold 14px sans-serif';
       ctx.fillText(`x ${this.eggCount}`, bx + 28, by + 74);
+    }
+    if (this.pies > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fill(roundRectPath(bx + 80, by + 60, 78, 26, 13));
+      ctx.fillStyle = '#c98a3d';
+      ctx.beginPath();
+      ctx.arc(bx + 95, by + 73, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#b23a48';
+      ctx.beginPath();
+      ctx.arc(bx + 95, by + 73, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e9c07f';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx + 89, by + 73);
+      ctx.lineTo(bx + 101, by + 73);
+      ctx.moveTo(bx + 95, by + 67);
+      ctx.lineTo(bx + 95, by + 79);
+      ctx.stroke();
+      ctx.fillStyle = '#263238';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`x ${this.pies}`, bx + 110, by + 74);
     }
 
     // Cow show shortcut (rosette), sound and album buttons (top-right).
