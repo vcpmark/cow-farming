@@ -10,6 +10,9 @@ interface ArcadeOptions {
   /** True when a break may start without spoiling anything. */
   safe?: () => boolean;
   muted?: () => boolean;
+  upgrades?: { id: string; name: string; line: string }[];
+  /** Called after an upgrade is earned. */
+  upgraded?: () => void;
 }
 
 interface Window {
@@ -17,6 +20,10 @@ interface Window {
     init: (o: ArcadeOptions) => void;
     games: () => void;
     math: () => void;
+    learn: () => void;
+    /** Ask at a natural stop: 2 right first try, 1 worked out, 0 not asked. */
+    moment: (title: string, done: (won: number) => void) => void;
+    level: (id: string) => number;
     break: () => void;
     claim: () => boolean;
     check: () => void;

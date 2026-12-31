@@ -8,12 +8,16 @@
      pause(),       // stop the game; return true if it was running and should be resumed
      resume(),
      safe(),        // true when a break may start without spoiling anything
-     muted()        // true when the player turned sound off
+     muted(),       // true when the player turned sound off
+     upgrades       // [{ id, name, line }], each with 5 levels, earned by answering questions
    })
-   and Arcade.claim() when a run starts, to collect bonuses earned from a menu. */
+   Arcade.claim()          when a run starts, to collect bonuses earned from a menu
+   Arcade.moment(title, done)  ask at a natural stop; done(2) first try, done(1) worked it out, done(0) not asked
+   Arcade.rescue(o, done)  offer to answer three questions to keep going; done(true or false)
+   Arcade.level(id)        how many levels of an upgrade are earned */
 (() => {
 'use strict';
-const VERSION = 1, HOST = 'https://vcpmark.github.io/', KEY = 'arcade';
+const VERSION = 2, HOST = 'https://vcpmark.github.io/', KEY = 'arcade';
 const GAMES = {
   smash: { name: 'Notorious Smash 27', line: 'One-thumb football', path: 'NFL_Smash_27/', icon: 'icons/icon-192.png', tint: '#ff4d2e' },
   day: { name: 'Daybreak', line: 'Race at sunrise', path: 'Daybreak/', icon: 'icons/icon-192.png', tint: '#ffb347' },
@@ -24,7 +28,7 @@ const GAMES = {
 const CLASSICS = [['Motato', 'motato.html'], ['Motato Towers', 'go.html'], ['WebGL Towers', 'towers.html']];
 
 /* ---------- saved state, shared by every game on this address ---------- */
-const FRESH = { play: 0, seen: 0, every: 20, len: 1, until: 0, began: 0, stars: 0, focus: 'sub', math: {}, taught: {}, owed: {} };
+const FRESH = { play: 0, seen: 0, every: 20, len: 1, until: 0, began: 0, stars: 0, focus: 'sub', ask: 1, turn: 0, ups: {}, math: {}, taught: {}, owed: {} };
 let mem = {};
 const load = () => { try { mem = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { } return { ...FRESH, ...mem }; };
 const save = patch => { const s = { ...load(), ...patch }; mem = s; try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { } return s; };
@@ -191,7 +195,7 @@ button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #ffc
 .x{width:44px;height:44px;border-radius:50%;background:#fff8e71f;display:grid;place-items:center;flex:none}
 .x svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 .star{font-weight:800;color:#ffc83d;white-space:nowrap;font-variant-numeric:tabular-nums}
-.list{display:grid;gap:8px}
+.list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.g.up{padding:12px 16px;width:100%}.up:disabled{opacity:.6}.up .pips i{width:auto;height:7px;flex:1;border-radius:4px;background:#fff8e72b}.up .pips i.d{background:#ffc83d}
 .g{display:flex;align-items:center;gap:14px;padding:9px 14px 9px 9px;border-radius:18px;background:#fff8e714}
 .g:active{background:#fff8e72b}
 .g i{width:54px;height:54px;border-radius:13px;flex:none;display:grid;place-items:center;font:800 24px/1 inherit;font-style:normal;color:#17384f;background:var(--t) center/cover;overflow:hidden}
@@ -282,43 +286,48 @@ function games() {
   const s = load(), cube = '<svg viewBox="0 0 32 32"><path d="M16 2 29 9.5v13L16 30 3 22.5v-13L16 2ZM3 9.5l13 8 13-8M16 17.5V30M9.5 5.7l13 7.7v13M22.5 5.7l-13 7.7v13"/></svg>';
   show('games', `<header><h2>Games</h2><span class="star" aria-label="${s.stars} stars">${starText(s.stars)}</span><button class="x" id="x" aria-label="Close">${X}</button></header>
   <nav class="list">${Object.entries(GAMES).map(([k, g]) => `<a class="g${k === game ? ' here' : ''}" ${k === game && !opt.classic ? 'role="button" tabindex="0" data-here' : `href="${HOST + g.path}"`}><i style="--t:${g.tint}">${g.icon ? `<img alt="" src="${new URL(g.icon, HOST + g.path)}" data-l="${g.name[0]}">` : cube}</i><div><b>${g.name}</b><span>${k === game && !opt.classic ? 'You are here' : g.line}</span></div></a>`).join('')}</nav>
-  <div class="two"><button class="go" id="math">Math bonus</button><button class="go b" id="brk" style="min-height:58px">Take a break</button></div>
+  <div class="two"><button class="go" id="math">${opt.upgrades ? 'Learn and upgrade' : 'Math bonus'}</button><button class="go b" id="brk" style="min-height:58px">Take a break</button></div>
   ${game === 'hog' ? `<p class="dim">Groundhog classics: ${CLASSICS.map(([n, f]) => `<a href="${HOST}UTowerDefense/${f}">${n}</a>`).join(', ')}</p>` : ''}
   <button class="tiny" id="adult">For grown-ups</button>`);
   pane.querySelectorAll('img').forEach(i => i.onerror = () => i.replaceWith(i.dataset.l));
   const here = pane.querySelector('[data-here]'); if (here) { here.onclick = close; here.onkeydown = e => { if (e.key === 'Enter') close(); }; }
-  on('x', close); on('math', math); on('brk', breakTime); on('adult', () => gate(adults, games));
+  on('x', close); on('math', learn); on('brk', breakTime); on('adult', () => gate(adults, games));
 }
 
 /* ---------- math round ---------- */
-function lesson(k, L, next) { // watch one before trying
+function lesson(k, L, next, bar) { // watch one before trying
   const q = SKILLS[k][2](L), st = q.steps ? q.steps(true) : null; if (!st) return next();
   const put = i => {
-    show('math', `<header><h2 style="font-size:22px">${i ? 'Watch how' : 'Something new'}</h2><button class="x" id="x" aria-label="Stop the math bonus">${X}</button></header>
-    <div class="quiz"><div class="card"><p class="dim" style="color:#4b6472;font-weight:700">${stepName(k, L)}</p>${st[i][0]}</div><div style="display:grid;gap:12px"><p class="note" style="font-size:19px" aria-live="polite">${st[i][1]}</p><button class="go" id="n">${i < st.length - 1 ? 'Next' : 'Let me try'}</button><button class="go b" id="say2">Read it to me</button></div></div>`);
-    on('x', close); on('say2', () => speak(st[i][1])); on('n', () => { hush(); i < st.length - 1 ? put(i + 1) : next(); });
+    show('math', `<header><h2 style="font-size:22px">${i ? 'Watch how' : 'Something new'}</h2>${bar.x}</header>
+    <div class="quiz"><div class="card"><p class="dim" style="color:#4b6472;font-weight:700">${stepName(k, L)}</p>${st[i][0]}</div><div style="display:grid;gap:12px"><p class="note" style="font-size:19px" aria-live="polite">${st[i][1]}</p><button class="go" id="n">${i < st.length - 1 ? 'Next' : 'Let me try'}</button><button class="go b" id="say2">Read it to me</button></div></div>${bar.skip}`);
+    bar.wire(() => put(i)); on('say2', () => speak(st[i][1])); on('n', () => { hush(); i < st.length - 1 ? put(i + 1) : next(); });
   };
   put(0);
 }
-function math() {
-  const plan = ['win', 'focus', 'focus', 'focus', 'mix'], res = [], ups = []; let i = 0, first = 0, streak = 0, last = '';
+let lastAsk = '';
+// Runs a set of questions. With `skip`, there's no close button, just a grown-up skip that calls it.
+function play({ plan, title, skip, done }) {
+  const res = [], ups = []; let i = 0, first = 0, streak = 0;
+  const bar = { x: skip ? '' : `<button class="x" id="x" aria-label="Stop">${X}</button>`, skip: skip ? skipLink : '', wire(back) { on('x', close); on('skip', () => gate(skip, back)); } };
   const step = () => {
-    if (i >= plan.length) return done();
-    let q; for (let n = 0; n < 8; n++) { q = slot(plan[i]); if (q.ask !== last) break; } last = q.ask;
+    if (i >= plan.length) return done(first, ups);
+    let q; for (let n = 0; n < 8; n++) { q = slot(plan[i]); if (q.ask !== lastAsk) break; } lastAsk = q.ask;
     const id = q.k + q.L, s = load();
-    if (q.focus && q.steps && !s.taught[id]) { save({ taught: { ...s.taught, [id]: 1 } }); return lesson(q.k, q.L, () => ask(q)); }
+    if (q.focus && q.steps && !s.taught[id]) { save({ taught: { ...s.taught, [id]: 1 } }); return lesson(q.k, q.L, () => ask(q), bar); }
     ask(q);
   };
   const ask = q => {
-    let tries = 0;
-    show('math', `<header><div class="pips" aria-label="Question ${i + 1} of 5">${plan.map((_, n) => `<i class="${n < i ? (res[n] ? 'd' : 'h') : ''}"></i>`).join('')}</div><button class="x" id="x" aria-label="Stop the math bonus">${X}</button></header>
+    let tries = 0, wait = 0;
+    show('math', `${title ? `<h2 style="font-size:24px">${title}</h2>` : ''}<header><div class="pips" aria-label="Question ${i + 1} of ${plan.length}">${plan.map((_, n) => `<i class="${n < i ? (res[n] ? 'd' : 'h') : ''}"></i>`).join('')}</div>${bar.x}</header>
     <div class="quiz"><div class="card"><div id="art" style="width:100%">${q.art || ''}</div><p class="ask${q.big ? ' big' : ''}">${esc(q.ask)}</p><button class="say" id="say" aria-label="Read it to me">${EAR}</button></div>
-    <div><p class="note" id="note" aria-live="polite"></p><button class="tiny" id="more" hidden style="width:100%;color:#ffc83d">Show me the next part</button><div class="opts${q.opts.length === 3 ? ' n3' : ''}">${q.opts.map(o => `<button data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div></div></div>`);
+    <div><p class="note" id="note" aria-live="polite"></p><button class="tiny" id="more" hidden style="width:100%;color:#ffc83d">Show me the next part</button><div class="opts${q.opts.length === 3 ? ' n3' : ''}">${q.opts.map(o => `<button data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div></div></div>${bar.skip}`);
     const note = root.getElementById('note'), more = root.getElementById('more'), art = root.getElementById('art'); let at = -1; const st = q.steps ? q.steps(false) : null;
     const teach = pre => { at++; art.innerHTML = st[at][0]; note.textContent = pre + st[at][1]; more.hidden = at >= st.length - 1; };
-    on('x', close); on('say', () => speak(note.textContent || q.say || q.ask)); more.onclick = () => teach('');
+    bar.wire(() => ask(q)); on('say', () => speak(note.textContent || q.say || q.ask)); more.onclick = () => teach('');
     pane.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
+      if (performance.now() < wait) return;
       if (b.dataset.o !== q.a) {
+        const box = b.parentNode; wait = performance.now() + 1500; box.style.opacity = .45; setTimeout(() => { box.style.opacity = ''; }, 1500); // time to look at the picture before another try
         b.disabled = true; b.className = 'no'; const slip = q.slip && b.dataset.o === q.slip[0] ? q.slip[1] + ' ' : 'Not yet. ';
         if (!tries++) mark(q.k, q.L, false);
         if (!st) note.textContent = slip + q.hint; else if (at < st.length - 1) teach(at < 0 ? slip : 'Not yet. '); else note.textContent = 'Not yet. ' + st[at][1];
@@ -330,13 +339,45 @@ function math() {
       timer = setTimeout(() => { if (open === 'math') { i++; step(); } }, ok ? 900 : 1400);
     });
   };
-  const done = () => {
+  step();
+}
+function math() {
+  play({ plan: ['win', 'focus', 'focus', 'focus', 'mix'], done(first, ups) {
     const now = pay(), s = load(), f = focusOf(s), n = stepsOf(f), have = Array.from({ length: n }, (_, L) => knows(s, f, L) || L < got(s, f).at); chime([523, 659, 784, 1047]);
     show('done', `<div class="mid"><div style="width:100%"><h2>${ups.length ? 'You learned something new!' : first === 5 ? 'Five for five!' : 'Bonus earned!'}</h2>${ups.length ? `<p style="margin-top:10px;font-weight:700;color:#ffc83d">Now you know: ${ups.join(', ')}</p>` : ''}<p style="margin-top:10px">${bonusLine(now)}</p>
     <p class="dim" style="margin-top:22px">${SKILLS[f][0]}, step ${Math.min(got(s, f).at + 1, n)} of ${n}${typeof SKILLS[f][1] === 'number' ? '' : `: ${stepName(f, got(s, f).at).toLowerCase()}`}</p><div class="pips" style="margin-top:8px;max-width:320px;margin-inline:auto">${have.map(h => `<i class="${h ? 'd' : ''}"></i>`).join('')}</div></div></div><button class="go" id="x">Keep playing</button><button class="go b" id="again">Five more</button>`);
     on('x', close); on('again', math);
-  };
-  step();
+  } });
+}
+
+/* ---------- learning inside the games ---------- */
+let asked = 0;
+function moment(title, done) {
+  const s = load(); if (open || !s.ask || (s.ask < 1 && ++asked % 2 === 0)) return done(0); // "fewer" asks every other time
+  const end = n => { close(); done(n); }; save({ turn: s.turn + 1 });
+  play({ title, plan: s.ask > 1 ? ['focus', 'focus'] : [s.turn % 4 === 3 ? 'win' : 'focus'], skip: () => end(0), done(first, ups) {
+    const n = first ? 2 : 1; if (!ups.length) return end(n);
+    chime([523, 659, 784, 1047]); show('done', `<div class="mid"><div><h2>You learned something new!</h2><p style="margin-top:12px;font-weight:700;color:#ffc83d">Now you know: ${ups.join(', ')}</p></div></div><button class="go" id="x">Keep playing</button>`); on('x', () => end(n));
+  } });
+}
+function rescue(o, done) {
+  if (open || !load().ask) return done(false);
+  const end = ok => { close(); done(ok); };
+  show('rescue', `<div class="mid"><div><h2>${o.title}</h2><p style="margin-top:12px">${o.line}</p></div></div><button class="go" id="go">Answer 3 to keep going</button><button class="go b" id="no">${o.no}</button>`);
+  on('no', () => end(false)); on('go', () => play({ title: o.title, plan: ['win', 'focus', 'focus'], skip: () => end(true), done: () => { chime([523, 659, 784]); end(true); } }));
+}
+const TOP = 5, level = id => (load().ups[game] || {})[id] || 0;
+function learn() {
+  const list = opt.upgrades; if (!list) return math();
+  show('learn', `<header><h2>Learn and upgrade</h2><button class="x" id="x" aria-label="Close">${X}</button></header><p class="dim">Answer 3 questions to earn a level. Upgrades are yours to keep.</p>
+  <div class="list">${list.map(u => { const n = level(u.id); return `<button class="g up" data-u="${u.id}"${n >= TOP ? ' disabled' : ''}><div style="flex:1;text-align:left"><b>${u.name}</b><span>${u.line}</span><div class="pips" style="margin-top:8px" aria-label="Level ${n} of ${TOP}">${Array.from({ length: TOP }, (_, i) => `<i class="${i < n ? 'd' : ''}"></i>`).join('')}</div></div><strong class="star">${n >= TOP ? 'Full' : 'Earn'}</strong></button>`; }).join('')}</div>
+  <button class="go" id="math">Math bonus: 5 questions</button>${opt.bonus ? `<p class="dim" style="text-align:center">Earns ${opt.bonus}</p>` : ''}`);
+  on('x', close); on('math', math);
+  pane.querySelectorAll('[data-u]').forEach(b => b.onclick = () => { const u = list.find(q => q.id === b.dataset.u); play({ title: u.name, plan: ['focus', 'focus', 'mix'], done(first, ups) {
+    const s = load(), n = Math.min(TOP, level(u.id) + 1); save({ ups: { ...s.ups, [game]: { ...s.ups[game], [u.id]: n } } }); try { opt.upgraded?.(); } catch { } chime([523, 659, 784, 1047]);
+    show('done', `<div class="mid"><div><h2>${u.name}, level ${n}</h2><p style="margin-top:12px">${u.line}</p>${ups.length ? `<p style="margin-top:12px;font-weight:700;color:#ffc83d">Now you know: ${ups.join(', ')}</p>` : ''}</div></div><button class="go" id="x">Keep playing</button><button class="go b" id="again">Earn another</button>`);
+    on('x', close); on('again', learn);
+  } }); });
 }
 
 /* ---------- screen breaks ---------- */
@@ -389,13 +430,14 @@ function adults() {
   show('adults', `<header><h2>For grown-ups</h2><button class="x" id="x" aria-label="Close">${X}</button></header>
   <label class="set">Break after ${sel('every', s.every, [[10, '10 minutes'], [15, '15 minutes'], [20, '20 minutes'], [30, '30 minutes'], [0, 'Never']])}</label>
   <label class="set">Break lasts ${sel('len', s.len, [[1, '1 minute'], [2, '2 minutes'], [5, '5 minutes'], [10, '10 minutes']])}</label>
+  <label class="set">Questions in games ${sel('ask', s.ask, [[2, 'More'], [1, 'Normal'], [.5, 'Fewer'], [0, 'None']])}</label>
   <label class="set">Work on ${sel('focus', s.focus, [...Object.entries(SKILLS).map(([k, v]) => [k, v[0]]), ['auto', 'Whatever needs it']])}</label>
   <p class="dim">Play time adds up across every game opened from the same icon or browser. Five minutes away counts as a break.</p>
   ${path('sub')}${path('add')}<h2 style="font-size:20px;margin-top:8px">Other skills</h2><table>${rest}</table>
   <p class="dim">A step counts as known after 4 right in a row, or 5 of the last 6, on the first try. Progress is for one player and stays on this device.</p>
   <button class="tiny" id="wipe">Clear math progress</button>
   <button class="go b" id="back">Back to games</button>`);
-  for (const id of ['every', 'len', 'focus']) root.getElementById(id).onchange = e => save({ [id]: id === 'focus' ? e.target.value : +e.target.value });
+  for (const id of ['every', 'len', 'ask', 'focus']) root.getElementById(id).onchange = e => save({ [id]: id === 'focus' ? e.target.value : +e.target.value });
   let sure = 0; root.getElementById('wipe').onclick = e => { if (sure++) { save({ math: {}, taught: {} }); adults(); } else e.target.textContent = 'Tap again to clear it all'; };
   on('x', close); on('back', games);
 }
@@ -415,5 +457,5 @@ function init(o) {
   if (o.button) { const b = document.createElement('button'); b.id = 'fab'; b.textContent = 'Games'; b.onclick = e => { e.stopPropagation(); games(); }; for (const t of ['pointerdown', 'touchstart', 'mousedown']) b.addEventListener(t, e => e.stopPropagation(), { passive: true }); root.append(b); }
   setInterval(beat, 1000);
 }
-window.Arcade = { VERSION, init, games, math, break: breakTime, claim, check, get open() { return !!open; }, _: { SKILLS, load, save, slot, mark, known, stepsOf, showSub, showAdd, setGame: g => { game = g; } } };
+window.Arcade = { VERSION, init, games, math, learn, moment, rescue, level, break: breakTime, claim, check, get open() { return !!open; }, _: { SKILLS, load, save, slot, mark, known, stepsOf, showSub, showAdd, setGame: g => { game = g; } } };
 })();
