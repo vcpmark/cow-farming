@@ -12,12 +12,15 @@
      upgrades       // [{ id, name, line }], each with 5 levels, earned by answering questions
    })
    Arcade.claim()          when a run starts, to collect bonuses earned from a menu
-   Arcade.moment(title, done)  ask at a natural stop; done(2) first try, done(1) worked it out, done(0) not asked
+   Arcade.moment(title, done, asks)  ask at a natural stop; done(2) first try, done(1) worked it out, done(0) not asked
+   Arcade.power(o, done)   one question the player chose, to boost what they do next; same results as moment.
+                           o.asks: [{ a, b, ask }] are subtractions from the game itself, used when they suit the player's step;
+                           the one that was used is passed to done as its second argument
    Arcade.rescue(o, done)  offer to answer three questions to keep going; done(true or false)
    Arcade.level(id)        how many levels of an upgrade are earned */
 (() => {
 'use strict';
-const VERSION = 2, HOST = 'https://vcpmark.github.io/', KEY = 'arcade';
+const VERSION = 4, HOST = 'https://vcpmark.github.io/', KEY = 'arcade';
 const GAMES = {
   smash: { name: 'Notorious Smash 27', line: 'One-thumb football', path: 'NFL_Smash_27/', icon: 'icons/icon-192.png', tint: '#ff4d2e' },
   day: { name: 'Daybreak', line: 'Race at sunrise', path: 'Daybreak/', icon: 'icons/icon-192.png', tint: '#ffb347' },
@@ -125,7 +128,10 @@ const nearDiff = (a, b) => [a - b + 1, a - b - 1, a - b + 10, a - b - 10, Math.a
 const flip = (a, b) => Math.abs(tens(a) - tens(b)) * 10 + Math.abs(ones(a) - ones(b)); // the "smaller from bigger" slip
 const story = (up, a, b) => pick([STORY[game] || STORY.farm])[up ? 0 : 1](a, b)[0];
 const withFlip = (o, a, b) => { const f = flip(a, b); if (a > 20 && ones(a) < ones(b) && !o.includes(String(f))) o[o.findIndex(x => x !== String(a - b))] = String(f); return o; };
-const subQ = L => { const [a, b] = SUB[L][1](), told = a > 1 && b > 1 && Math.random() < .25; return { ask: told ? story(0, a, b) : `${a} − ${b} = ?`, say: told ? '' : `What is ${a} minus ${b}?`, a: a - b, opts: withFlip(choices(a - b, nearDiff(a, b)), a, b), steps: tell => showSub(a, b, tell), slip: ones(a) < ones(b) && a > 20 ? [String(flip(a, b)), `Watch the ones. You can't flip ${ones(a)} − ${ones(b)} around.`] : 0, big: !told }; };
+const subFrom = (a, b, told) => ({ ask: told || `${a} − ${b} = ?`, say: told ? '' : `What is ${a} minus ${b}?`, a: a - b, opts: withFlip(choices(a - b, nearDiff(a, b)), a, b), steps: tell => showSub(a, b, tell), slip: ones(a) < ones(b) && a > 20 ? [String(flip(a, b)), `Watch the ones. You can't flip ${ones(a)} − ${ones(b)} around.`] : 0, big: !told });
+const subQ = L => { const [a, b] = SUB[L][1](); return subFrom(a, b, a > 1 && b > 1 && Math.random() < .25 ? story(0, a, b) : ''); };
+// Which step a subtraction belongs to.
+const subStep = (a, b) => a <= 10 ? 0 : a < 20 ? (b <= ones(a) ? 1 : 2) : !ones(a) && !ones(b) ? 3 : (ones(b) <= ones(a) ? 4 : 6) + (b > 9 ? 1 : 0);
 const addQ = L => { const [a, b] = ADD[L][1](), told = a > 1 && b > 1 && Math.random() < .25; return { ask: told ? story(1, a, b) : `${a} + ${b} = ?`, say: told ? '' : `What is ${a} plus ${b}?`, a: a + b, opts: choices(a + b, nearSum(a, b)), steps: tell => showAdd(a, b, tell), big: !told }; };
 // name, step names (or how many steps), and the question maker. Steps count from 0.
 const SKILLS = {
@@ -224,7 +230,7 @@ button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #ffc
 .act{font-size:27px;font-weight:800;line-height:1.2;min-height:66px;text-wrap:balance;max-width:16em}
 .set{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;border-bottom:1px solid #fff8e722}
 select{font:inherit;font-weight:700;color:#17384f;background:#fff8e7;border:0;border-radius:12px;padding:10px 12px;min-height:44px}
-input{font:inherit;font-size:24px;font-weight:800;text-align:center;width:130px;min-height:54px;border:0;border-radius:14px;color:#17384f;background:#fff8e7}
+input{-webkit-user-select:text;user-select:text;font:inherit;font-size:24px;font-weight:800;text-align:center;width:130px;min-height:54px;border:0;border-radius:14px;color:#17384f;background:#fff8e7}
 table{width:100%;border-collapse:collapse;font-size:16px}td{padding:6px 0;border-bottom:1px solid #fff8e722}td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 @media (orientation:landscape) and (max-height:560px){
  #p{max-width:860px;gap:10px;padding-top:max(env(safe-area-inset-top),10px);padding-bottom:max(env(safe-area-inset-bottom),10px)}
@@ -306,12 +312,12 @@ function lesson(k, L, next, bar) { // watch one before trying
 }
 let lastAsk = '';
 // Runs a set of questions. With `skip`, there's no close button, just a grown-up skip that calls it.
-function play({ plan, title, skip, done }) {
+function play({ plan, title, skip, quit, given, done }) {
   const res = [], ups = []; let i = 0, first = 0, streak = 0;
-  const bar = { x: skip ? '' : `<button class="x" id="x" aria-label="Stop">${X}</button>`, skip: skip ? skipLink : '', wire(back) { on('x', close); on('skip', () => gate(skip, back)); } };
+  const bar = { x: skip ? '' : `<button class="x" id="x" aria-label="Stop">${X}</button>`, skip: skip ? skipLink : '', wire(back) { on('x', quit || close); on('skip', () => gate(skip, back)); } };
   const step = () => {
     if (i >= plan.length) return done(first, ups);
-    let q; for (let n = 0; n < 8; n++) { q = slot(plan[i]); if (q.ask !== lastAsk) break; } lastAsk = q.ask;
+    let q = !i && given && { ...given }; for (let n = 0; n < 8 && !(given && !i); n++) { q = slot(plan[i]); if (q.ask !== lastAsk) break; } lastAsk = q.ask;
     const id = q.k + q.L, s = load();
     if (q.focus && q.steps && !s.taught[id]) { save({ taught: { ...s.taught, [id]: 1 } }); return lesson(q.k, q.L, () => ask(q), bar); }
     ask(q);
@@ -352,13 +358,24 @@ function math() {
 
 /* ---------- learning inside the games ---------- */
 let asked = 0;
-function moment(title, done) {
+// The hardest of the game's own subtractions that the player is ready for.
+function fitting(asks) {
+  const s = load(), at = got(s, 'sub').at; if (focusOf(s) !== 'sub') return null;
+  return (asks || []).filter(q => subStep(q.a, q.b) <= at).sort((x, y) => subStep(y.a, y.b) - subStep(x.a, x.b))[0] || null;
+}
+const asGiven = f => f && (q => ({ ...q, k: 'sub', L: subStep(f.a, f.b), a: String(q.a), opts: q.opts.map(String), focus: true }))(subFrom(f.a, f.b, f.ask));
+function moment(title, done, asks) {
   const s = load(); if (open || !s.ask || (s.ask < 1 && ++asked % 2 === 0)) return done(0); // "fewer" asks every other time
-  const end = n => { close(); done(n); }; save({ turn: s.turn + 1 });
-  play({ title, plan: s.ask > 1 ? ['focus', 'focus'] : [s.turn % 4 === 3 ? 'win' : 'focus'], skip: () => end(0), done(first, ups) {
+  const fit = fitting(asks), end = n => { close(); done(n, n ? fit : null); }; save({ turn: s.turn + 1 });
+  play({ title, given: asGiven(fit), plan: s.ask > 1 ? ['focus', 'focus'] : [s.turn % 4 === 3 ? 'win' : 'focus'], skip: () => end(0), done(first, ups) {
     const n = first ? 2 : 1; if (!ups.length) return end(n);
     chime([523, 659, 784, 1047]); show('done', `<div class="mid"><div><h2>You learned something new!</h2><p style="margin-top:12px;font-weight:700;color:#ffc83d">Now you know: ${ups.join(', ')}</p></div></div><button class="go" id="x">Keep playing</button>`); on('x', () => end(n));
   } });
+}
+function power(o, done) {
+  if (open) return done(0);
+  const fit = fitting(o.asks), end = n => { close(); done(n, n ? fit : null); };
+  play({ title: o.title, plan: ['focus'], given: asGiven(fit), quit: () => end(0), done: first => end(first ? 2 : 1) });
 }
 function rescue(o, done) {
   if (open || !load().ask) return done(false);
@@ -457,5 +474,5 @@ function init(o) {
   if (o.button) { const b = document.createElement('button'); b.id = 'fab'; b.textContent = 'Games'; b.onclick = e => { e.stopPropagation(); games(); }; for (const t of ['pointerdown', 'touchstart', 'mousedown']) b.addEventListener(t, e => e.stopPropagation(), { passive: true }); root.append(b); }
   setInterval(beat, 1000);
 }
-window.Arcade = { VERSION, init, games, math, learn, moment, rescue, level, break: breakTime, claim, check, get open() { return !!open; }, _: { SKILLS, load, save, slot, mark, known, stepsOf, showSub, showAdd, setGame: g => { game = g; } } };
+window.Arcade = { VERSION, init, games, math, learn, moment, power, rescue, level, break: breakTime, claim, check, get open() { return !!open; }, _: { SKILLS, load, save, slot, mark, known, stepsOf, showSub, showAdd, subStep, SUB, setGame: g => { game = g; } } };
 })();

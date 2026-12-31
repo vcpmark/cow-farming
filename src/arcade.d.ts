@@ -22,7 +22,7 @@ interface Window {
     math: () => void;
     learn: () => void;
     /** Ask at a natural stop: 2 right first try, 1 worked out, 0 not asked. */
-    moment: (title: string, done: (won: number) => void) => void;
+    moment: (title: string, done: (won: number, used?: { a: number; b: number } | null) => void, asks?: { a: number; b: number; ask: string }[]) => void;
     level: (id: string) => number;
     break: () => void;
     claim: () => boolean;
